@@ -1,4 +1,5 @@
 import asyncio
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
@@ -449,6 +450,32 @@ def test_decide_on_response_localizes_multi_user_reply_thread(monkeypatch):
 
     assert "одним участником" in content
     assert tokens == 0
+
+
+@pytest.mark.parametrize("use_embed_fallback", [False, True])
+def test_ai_reply_sends_native_discord_channel_mentions(use_embed_fallback):
+    from src.modules.on_message_processing import gpt_bot_reply
+
+    mention = "<#1101175501822890025>"
+    code_examples = f"`channel = {mention}`\n```text\n`{mention}`\n```"
+    reply = Mock(reply=AsyncMock())
+    if use_embed_fallback:
+        response = Mock(status=400, reason="Bad Request")
+        reply.reply.side_effect = [gpt_bot_reply.discord.HTTPException(response, "Invalid Form Body"), None]
+
+    asyncio.run(gpt_bot_reply._send_ai_reply_safely(
+        reply, f"Try `{mention}` or `` {mention} ``. Already linked: {mention}.\n{code_examples}", locale="en",
+    ))
+
+    expected = f"Try {mention} or {mention}. Already linked: {mention}.\n{code_examples}"
+    first_send = reply.reply.await_args_list[0]
+    assert first_send.args == (expected,)
+    assert first_send.kwargs["allowed_mentions"].to_dict() == {"parse": []}
+    assert reply.reply.await_count == (2 if use_embed_fallback else 1)
+    if use_embed_fallback:
+        fallback = reply.reply.await_args.kwargs
+        assert fallback["embed"].description == expected
+        assert fallback["allowed_mentions"].to_dict() == {"parse": []}
 
 
 def test_look_for_bot_reply_uses_transient_typing_and_replies_on_failure(monkeypatch):

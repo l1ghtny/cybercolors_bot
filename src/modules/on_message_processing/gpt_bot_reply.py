@@ -1,3 +1,5 @@
+import re
+
 import discord
 
 from src.modules.chat_bot.create_response import AIAnswerTimeoutError
@@ -9,6 +11,21 @@ from src.modules.monitoring.activity import record_ai_conversation_activity
 logger = logger.logging.getLogger("bot")
 
 NO_AI_MENTIONS = discord.AllowedMentions.none()
+# Match fenced blocks first so inline channel mentions inside code examples stay literal.
+_DISCORD_CODE = re.compile(
+    r"(?<![\\`])```(?!`)[\s\S]*?(?:(?<!`)```(?!`)|\Z)"
+    r"|(?<![\\`])(?P<delimiter>`{1,2})(?!`)(?P<inline>.*?)(?<!`)(?P=delimiter)(?!`)"
+)
+_CHANNEL_MENTION = re.compile(r"<#\d{1,20}>", re.ASCII)
+
+
+def _unwrap_channel_mention(match: re.Match[str]) -> str:
+    inline_code = match.group("inline")
+    if inline_code is not None:
+        mention = inline_code.strip()
+        if _CHANNEL_MENTION.fullmatch(mention):
+            return mention
+    return match.group(0)
 
 
 async def look_for_bot_reply(message, client):
@@ -87,6 +104,7 @@ async def _message_locale(message) -> str:
 
 
 async def _send_ai_reply_safely(message, content: str, *, locale: str | None = None) -> None:
+    content = _DISCORD_CODE.sub(_unwrap_channel_mention, content)
     try:
         await message.reply(content, allowed_mentions=NO_AI_MENTIONS)
     except discord.HTTPException:
